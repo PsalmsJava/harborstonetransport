@@ -1,0 +1,41 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: harborstone
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-harborstone_change_me}
+      POSTGRES_DB: harborstone
+    volumes:
+      - harborstone_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U harborstone -d harborstone"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "4000:4000"
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      HOST: 0.0.0.0
+      TRUST_PROXY: "true"
+      COOKIE_SECURE: "true"
+      DATABASE_URL: "postgresql://harborstone:${POSTGRES_PASSWORD:-harborstone_change_me}@postgres:5432/harborstone?schema=public"
+      SESSION_SECRET: ${SESSION_SECRET:?Set strong SESSION_SECRET}
+      CSRF_SECRET: ${CSRF_SECRET:?Set strong CSRF_SECRET}
+      APP_ORIGIN: ${APP_ORIGIN:-https://harborstonetransport.com}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://harborstonetransport.com,https://www.harborstonetransport.com}
+    volumes:
+      - harborstone_uploads:/app/apps/api/uploads
+
+volumes:
+  harborstone_pgdata:
+  harborstone_uploads:

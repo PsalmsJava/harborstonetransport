@@ -1,0 +1,224 @@
+import type { FastifyInstance } from 'fastify';
+import {
+  PACKAGE_STATUSES,
+  togglePublicTrackingSchema,
+  trackingLookupParamSchema,
+  type PackageStatus
+} from '@harborstone/shared';
+import { prisma } from '../db/prisma';
+import { getClientIp, getUserAgent, requireAuth } from '../middleware/auth';
+import { writeAuditLog } from '../services/audit.service';
+import { sseHub } from '../services/sse.service';
+
+export async function packagesRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/packages', { preHandler: requireAuth }, async (request, reply) => {
+    const { status, q } = request.query as { status?: string; q?: string };
+    const validStatus =
+      status && (PACKAGE_STATUSES as readonly string[]).includes(status)
+        ? (status as PackageStatus)
+        : undefined;
+
+    const packages = await prisma.package.findMany({
+      where: {
+        ownerId: request.authUser!.id,
+        ...(validStatus ? { status: validStatus } : {}),
+        ...(q
+          ? {
+              OR: [
+                { trackingCode: { contains: q, mode: 'insensitive' } },
+                { currentCity: { contains: q, mode: 'insensitive' } },
+                { destinationCity: { contains: q, mode: 'insensitive' } },
+                { order: { orderNumber: { contains: q, mode: 'insensitive' } } },
+                { order: { packageTitle: { contains: q, mode: 'insensitive' } } }
+              ]
+            }
+          : {})
+      },
+      orderBy: { updatedAt: 'desc' },
+      include: {
+        order: {
+          select: {
+            orderNumber: true,
+            packageTitle: true,
+            category: true,
+            weightKg: true,
+            dimensions: true,
+            serviceTier: true,
+            pickupAddress: true,
+            pickupCity: true,
+            recipientName: true,
+            recipientPhone: true,
+            deliveryAddress: true,
+            deliveryCity: true,
+            preferredPickupDate: true
+          }
+        },
+        driverAssignment: {
+          select: {
+            driverCode: true,
+            driverName: true,
+            driverPhone: true,
+            vehicleMakeModel: true,
+            vehicleColor: true,
+            licensePlate: true,
+            photoUrl: true,
+            pickupWindowStart: true,
+            pickupWindowEnd: true,
+            dispatchNotes: true
+          }
+        },
+        checkpoints: {
+          orderBy: { recordedAt: 'desc' },
+          take: 5
+        }
+      }
+    });
+
+    return reply.send({ packages });
+  });
+
+  app.get('/api/packages/history/summary', { preHandler: requireAuth }, async (request, reply) => {
+    const userId = request.authUser!.id;
+    const [packages, orders] = await Promise.all([
+      prisma.package.findMany({
+        where: { ownerId: userId },
+        orderBy: { updatedAt: 'desc' },
+        include: {
+          order: {
+            select: {
+              orderNumber: true,
+              packageTitle: true,
+              serviceTier: true,
+              pickupCity: true,
+              deliveryCity: true,
+              weightKg: true,
+              declaredValueUsd: true,
+              createdAt: true
+            }
+          },
+          checkpoints: {
+            orderBy: { recordedAt: 'desc' }
+          },
+          driverAssignment: {
+            select: {
+              driverCode: true,
+              driverName: true,
+              vehicleMakeModel: true,
+              licensePlate: true
+            }
+          }
+        }
+      }),
+      prisma.shipmentOrder.findMany({
+        where: { ownerId: userId },
+        orderBy: { createdAt: 'desc' }
+      })
+    ]);
+
+    return reply.send({ packages, orders });
+  });
+
+  app.get('/api/packages/:trackingCode', { preHandler: requireAuth }, async (request, reply) => {
+    const parsed = trackingLookupParamSchema.safeParse(request.params);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid Tracking ID format' });
+    }
+
+    const isAdmin = request.authUser!.role === 'ADMIN';
+    const pkg = await prisma.package.findFirst({
+      where: {
+        trackingCode: parsed.data.trackingCode,
+        ...(isAdmin ? {} : { ownerId: request.authUser!.id })
+      },
+      include: {
+        owner: {
+          select: {
+            id: true,
+            fullName: true,
+            email: true,
+            phone: true,
+            companyName: true
+          }
+        },
+        order: true,
+        driverAssignment: true,
+        currentLocation: true,
+        checkpoints: {
+          orderBy: { recordedAt: 'desc' }
+        }
+      }
+    });
+
+    if (!pkg) {
+      return reply.code(404).send({
+        error: 'Package not found in your account'
+      });
+    }
+
+    return reply.send({ package: pkg });
+  });
+
+  app.patch(
+    '/api/packages/:trackingCode/public-tracking',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const paramParsed = trackingLookupParamSchema.safeParse(request.params);
+      if (!paramParsed.success) {
+        return reply.code(400).send({ error: 'Invalid Tracking ID format' });
+      }
+
+      const bodyParsed = togglePublicTrackingSchema.safeParse(request.body);
+      if (!bodyParsed.success) {
+        return reply.code(400).send({ error: 'Invalid visibility payload' });
+      }
+
+      const isAdmin = request.authUser!.role === 'ADMIN';
+      const existing = await prisma.package.findFirst({
+        where: {
+          trackingCode: paramParsed.data.trackingCode,
+          ...(isAdmin ? {} : { ownerId: request.authUser!.id })
+        }
+      });
+
+      if (!existing) {
+        return reply.code(404).send({ error: 'Package not found in your account' });
+      }
+
+      const updated = await prisma.$transaction(async (tx) => {
+        const pkg = await tx.package.update({
+          where: { id: existing.id },
+          data: { publicTrackingEnabled: bodyParsed.data.publicTrackingEnabled }
+        });
+
+        await writeAuditLog(
+          {
+            actorId: request.authUser!.id,
+            actorEmail: request.authUser!.email,
+            actorRole: request.authUser!.role,
+            action: bodyParsed.data.publicTrackingEnabled
+              ? 'PUBLIC_TRACKING_ENABLED'
+              : 'PUBLIC_TRACKING_DISABLED',
+            resourceType: 'Package',
+            resourceId: pkg.trackingCode,
+            summary: `${bodyParsed.data.publicTrackingEnabled ? 'Enabled' : 'Disabled'} unauthenticated recipient tracking for ${pkg.trackingCode}`,
+            ipAddress: getClientIp(request),
+            userAgent: getUserAgent(request)
+          },
+          tx
+        );
+
+        return pkg;
+      });
+
+      sseHub.broadcast({
+        type: 'PUBLIC_VISIBILITY_CHANGED',
+        trackingCode: updated.trackingCode,
+        ownerId: updated.ownerId,
+        publicTrackingEnabled: updated.publicTrackingEnabled,
+        timestamp: new Date().toISOString()
+      });
+
+      return reply.send({ package: updated });
+    }
+  );
+}

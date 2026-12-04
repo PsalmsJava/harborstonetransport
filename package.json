@@ -1,0 +1,25 @@
+{
+  "name": "harborstone-transport",
+  "version": "1.0.0",
+  "private": true,
+  "description": "HarborStone Transport — Dynamic Logistics, Order Approval, Driver Dispatch & OWASP-Hardened Tracking Platform",
+  "workspaces": [
+    "packages/shared",
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "./scripts/dev-db.sh start && concurrently -n API,WEB -c cyan,emerald \"npm run dev --workspace=apps/api\" \"npm run dev --workspace=apps/web\"",
+    "start": "./scripts/dev-db.sh start && node apps/api/dist/server.js",
+    "build": "npm run build --workspace=packages/shared && npm run build --workspace=apps/api && npm run build --workspace=apps/web",
+    "typecheck": "npm run typecheck --workspace=packages/shared && npm run typecheck --workspace=apps/api && npm run typecheck --workspace=apps/web",
+    "test": "npm run test --workspace=apps/api",
+    "db:push": "npm run db:push --workspace=apps/api",
+    "db:seed": "npm run db:seed --workspace=apps/api",
+    "audit:owasp": "./.agents/skills/harborstone-owasp-audit/scripts/owasp-check.sh"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2",
+    "typescript": "^5.5.4"
+  }
+}

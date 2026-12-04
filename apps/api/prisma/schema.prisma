@@ -1,0 +1,292 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  OWNER
+  ADMIN
+}
+
+enum OrderStatus {
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum PackageStatus {
+  PICKUP_ASSIGNED
+  PICKED_UP
+  IN_TRANSIT
+  AT_HUB
+  OUT_FOR_DELIVERY
+  DELIVERED
+  ON_HOLD
+  EXCEPTION
+}
+
+enum HubType {
+  SEAPORT_TERMINAL
+  AIR_FREIGHT_HUB
+  GROUND_DEPOT
+  CUSTOMS_CLEARANCE
+  DISTRIBUTION_CENTER
+}
+
+enum ServiceTier {
+  HARBOR_EXPRESS
+  PRIORITY_GROUND
+  MARITIME_FREIGHT
+  SECURE_COURIER
+}
+
+enum AnnouncementLevel {
+  INFO
+  ADVISORY
+  URGENT
+}
+
+model User {
+  id                  String    @id @default(uuid())
+  email               String    @unique
+  fullName            String
+  phone               String
+  companyName         String?
+  passwordHash        String
+  role                UserRole  @default(OWNER)
+  isActive            Boolean   @default(true)
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  totpSecret          String?
+  totpEnabled         Boolean   @default(false)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  sessions           Session[]
+  orders             ShipmentOrder[]    @relation("OrderOwner")
+  reviewedOrders     ShipmentOrder[]    @relation("OrderReviewer")
+  packages           Package[]          @relation("PackageOwner")
+  driverAssignments  DriverAssignment[] @relation("DriverAssignedBy")
+  checkpointsCreated PackageCheckpoint[]
+  policiesUpdated    PolicyDocument[]
+  settingsUpdated    AppSetting[]
+  auditLogs          AuditLog[]
+
+  @@index([role, isActive])
+}
+
+model Session {
+  id           String   @id @default(uuid())
+  userId       String
+  tokenHash    String   @unique
+  csrfToken    String
+  ipAddress    String
+  userAgent    String
+  expiresAt    DateTime
+  lastActiveAt DateTime @default(now())
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model LocationHub {
+  id            String   @id @default(uuid())
+  code          String   @unique
+  name          String
+  hubType       HubType
+  address       String
+  city          String
+  stateProvince String
+  country       String
+  latitude      Float
+  longitude     Float
+  phone         String
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  packages    Package[]
+  checkpoints PackageCheckpoint[]
+
+  @@index([isActive, city])
+}
+
+model ShipmentOrder {
+  id                      String      @id @default(uuid())
+  orderNumber             String      @unique
+  ownerId                 String
+  status                  OrderStatus @default(PENDING_APPROVAL)
+  packageTitle            String
+  category                String
+  weightKg                Float
+  dimensions              String
+  declaredValueUsd        Float
+  serviceTier             ServiceTier
+  pickupAddress           String
+  pickupCity              String
+  pickupContactName       String
+  pickupContactPhone      String
+  recipientName           String
+  recipientEmail          String?
+  recipientPhone          String
+  deliveryAddress         String
+  deliveryCity            String
+  preferredPickupDate     String
+  specialInstructions     String?
+  publicTrackingRequested Boolean     @default(false)
+  rejectionReason         String?
+  reviewedById            String?
+  reviewedAt              DateTime?
+  createdAt               DateTime    @default(now())
+  updatedAt               DateTime    @updatedAt
+
+  owner      User     @relation("OrderOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  reviewedBy User?    @relation("OrderReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  package    Package?
+
+  @@index([ownerId, status, createdAt])
+  @@index([status, createdAt])
+}
+
+model DriverAssignment {
+  id                String   @id @default(uuid())
+  driverCode        String   @unique
+  driverName        String
+  driverPhone       String
+  vehicleMakeModel  String
+  vehicleColor      String
+  licensePlate      String
+  photoUrl          String?
+  pickupWindowStart String
+  pickupWindowEnd   String
+  dispatchNotes     String?
+  assignedById      String
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  assignedBy User      @relation("DriverAssignedBy", fields: [assignedById], references: [id], onDelete: Restrict)
+  packages   Package[]
+}
+
+model Package {
+  id                    String        @id @default(uuid())
+  trackingCode          String        @unique
+  orderId               String        @unique
+  ownerId               String
+  status                PackageStatus @default(PICKUP_ASSIGNED)
+  publicTrackingEnabled Boolean       @default(false)
+  currentLocationId     String?
+  currentLocationName   String
+  currentCity           String
+  currentCountry        String
+  currentLat            Float
+  currentLng            Float
+  originCity            String
+  originLat             Float
+  originLng             Float
+  destinationCity       String
+  destinationLat        Float
+  destinationLng        Float
+  estimatedDeliveryAt   DateTime?
+  deliveredAt           DateTime?
+  driverAssignmentId    String?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  order            ShipmentOrder       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  owner            User                @relation("PackageOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  currentLocation  LocationHub?        @relation(fields: [currentLocationId], references: [id], onDelete: SetNull)
+  driverAssignment DriverAssignment?   @relation(fields: [driverAssignmentId], references: [id], onDelete: SetNull)
+  checkpoints      PackageCheckpoint[]
+
+  @@index([ownerId, status, updatedAt])
+  @@index([publicTrackingEnabled, trackingCode])
+}
+
+model PackageCheckpoint {
+  id            String        @id @default(uuid())
+  packageId     String
+  locationHubId String?
+  status        PackageStatus
+  locationName  String
+  city          String
+  country       String
+  latitude      Float
+  longitude     Float
+  remarks       String
+  recordedById  String
+  recordedAt    DateTime      @default(now())
+
+  package     Package      @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  locationHub LocationHub? @relation(fields: [locationHubId], references: [id], onDelete: SetNull)
+  recordedBy  User         @relation(fields: [recordedById], references: [id], onDelete: Restrict)
+
+  @@index([packageId, recordedAt])
+}
+
+model PolicyDocument {
+  id              String   @id @default(uuid())
+  slug            String   @unique
+  title           String
+  category        String
+  summary         String
+  contentMarkdown String
+  version         String
+  isPublished     Boolean  @default(true)
+  effectiveDate   String
+  updatedById     String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  updatedBy User? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([isPublished, slug])
+}
+
+model AppSetting {
+  id                  Int               @id @default(1)
+  companyName         String
+  tagline             String
+  heroHeadline        String
+  heroSubheadline     String
+  announcementEnabled Boolean           @default(false)
+  announcementLevel   AnnouncementLevel @default(INFO)
+  announcementText    String            @default("")
+  supportEmail        String
+  supportPhone        String
+  hqAddress           String
+  dispatchHours       String
+  serviceTiersJson    String
+  updatedById         String?
+  updatedAt           DateTime          @updatedAt
+
+  updatedBy User? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+}
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  actorId      String?
+  actorEmail   String
+  actorRole    String
+  action       String
+  resourceType String
+  resourceId   String
+  summary      String
+  metadataJson String?
+  ipAddress    String
+  userAgent    String
+  createdAt    DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@index([resourceType, resourceId])
+}
