@@ -25,6 +25,10 @@ The repository includes an isolated PostgreSQL 16 workspace runner (`scripts/dev
    ```
    Open `http://127.0.0.1:4000` (or `http://localhost:4000`)
 
+4. **Render Free Tier Build & Start Commands:**
+   - **Build Command:** `npm ci --include=dev && npm run build` (needed because `NODE_ENV=production` skips `devDependencies` like TypeScript, `@types/node`, and Vite unless `--include=dev` is passed)
+   - **Start Command:** `npm run render:start`
+
 ## Demo Accounts
 - **Admin Dispatch:** `dispatch@harborstonetransport.com` / `HarborAdmin#2026!`
 - **Package Owner:** `client@atlanticcraft.com` / `HarborOwner#2026!`

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "node": ">=18.13.0"
+    "node": ">=18.13.0 <23"
   },
   "description": "HarborStone Transport — Dynamic Logistics, Order Approval, Driver Dispatch & OWASP-Hardened Tracking Platform",
   "workspaces": [
