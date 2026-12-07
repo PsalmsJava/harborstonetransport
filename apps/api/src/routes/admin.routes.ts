@@ -1,6 +1,4 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import {
   adminCreatePackageSchema,
@@ -29,8 +27,6 @@ import {
 import { detectImageMagicBytes, inferCoordinates } from '../utils/security';
 import { writeAuditLog } from '../services/audit.service';
 import { sseHub } from '../services/sse.service';
-
-export const DRIVER_UPLOADS_DIR = path.resolve(__dirname, '../../uploads/drivers');
 
 export async function adminRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAdmin);
@@ -140,10 +136,16 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       });
     }
 
-    await fs.mkdir(DRIVER_UPLOADS_DIR, { recursive: true });
+    const mimeType =
+      ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
     const safeFilename = `${crypto.randomUUID()}.${ext}`;
-    const destPath = path.join(DRIVER_UPLOADS_DIR, safeFilename);
-    await fs.writeFile(destPath, buffer);
+    await prisma.uploadedAsset.create({
+      data: {
+        filename: safeFilename,
+        mimeType,
+        data: buffer
+      }
+    });
 
     const photoUrl = `/api/uploads/drivers/${safeFilename}`;
     await writeAuditLog({

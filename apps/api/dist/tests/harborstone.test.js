@@ -650,7 +650,38 @@ const security_1 = require("../utils/security");
             payload: { email: userEmail, password: pw2, totpCode: liveTotp }
         });
         (0, vitest_1.expect)(step2.statusCode).toBe(200);
-        // Clean up workflow user
+        // Driver photo upload persisted in PostgreSQL + served with nosniff
+        const boundary = '----HarborStoneBoundary';
+        const pngHeader = Buffer.from([
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+            0x49, 0x48, 0x44, 0x52
+        ]);
+        const multipartBody = Buffer.concat([
+            Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="driver.png"\r\nContent-Type: image/png\r\n\r\n`),
+            pngHeader,
+            Buffer.from(`\r\n--${boundary}--\r\n`)
+        ]);
+        const uploadRes = await app.inject({
+            method: 'POST',
+            url: '/api/admin/uploads/driver-photo',
+            headers: {
+                cookie: admCookie,
+                'x-csrf-token': admCsrf,
+                'content-type': `multipart/form-data; boundary=${boundary}`
+            },
+            payload: multipartBody
+        });
+        (0, vitest_1.expect)(uploadRes.statusCode).toBe(201);
+        const photoUrl = uploadRes.json().photoUrl;
+        (0, vitest_1.expect)(photoUrl).toMatch(/^\/api\/uploads\/drivers\/[0-9a-f-]+\.png$/);
+        const fetchImg = await app.inject({ method: 'GET', url: photoUrl });
+        (0, vitest_1.expect)(fetchImg.statusCode).toBe(200);
+        (0, vitest_1.expect)(fetchImg.headers['x-content-type-options']).toBe('nosniff');
+        (0, vitest_1.expect)(fetchImg.headers['content-type']).toBe('image/png');
+        // Clean up workflow user and uploaded test image
+        await prisma_1.prisma.uploadedAsset.deleteMany({
+            where: { filename: photoUrl.split('/').pop() }
+        });
         await prisma_1.prisma.user.delete({ where: { id: userId } });
     });
 });

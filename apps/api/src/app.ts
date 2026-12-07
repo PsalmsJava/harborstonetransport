@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -9,13 +8,14 @@ import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import { env } from './config/env';
+import { prisma } from './db/prisma';
 import { attachAuthContext } from './middleware/auth';
 import { healthRoutes } from './routes/health.routes';
 import { publicRoutes } from './routes/public.routes';
 import { authRoutes } from './routes/auth.routes';
 import { ordersRoutes } from './routes/orders.routes';
 import { packagesRoutes } from './routes/packages.routes';
-import { adminRoutes, DRIVER_UPLOADS_DIR } from './routes/admin.routes';
+import { adminRoutes } from './routes/admin.routes';
 import { streamRoutes } from './routes/stream.routes';
 
 const SAFE_DRIVER_IMAGE_RE = /^[0-9a-f-]{36}\.(jpg|png|webp)$/;
@@ -89,27 +89,25 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   app.addHook('preHandler', attachAuthContext);
 
-  // Serve strictly verified uploaded driver badge images
+  // Serve strictly verified uploaded driver badge images from PostgreSQL
   app.get('/api/uploads/drivers/:filename', async (request, reply) => {
     const { filename } = request.params as { filename: string };
     if (!SAFE_DRIVER_IMAGE_RE.test(filename)) {
       return reply.code(404).send({ error: 'File not found' });
     }
-    const targetPath = path.join(DRIVER_UPLOADS_DIR, filename);
-    try {
-      const data = await fs.readFile(targetPath);
-      const ext = filename.split('.').pop();
-      const mime =
-        ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
-      return reply
-        .header('Content-Type', mime)
-        .header('X-Content-Type-Options', 'nosniff')
-        .header('Content-Security-Policy', "default-src 'none'")
-        .header('Cache-Control', 'public, max-age=86400')
-        .send(data);
-    } catch {
+    const asset = await prisma.uploadedAsset.findUnique({
+      where: { filename },
+      select: { mimeType: true, data: true }
+    });
+    if (!asset) {
       return reply.code(404).send({ error: 'File not found' });
     }
+    return reply
+      .header('Content-Type', asset.mimeType)
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Content-Security-Policy', "default-src 'none'")
+      .header('Cache-Control', 'public, max-age=86400')
+      .send(Buffer.from(asset.data));
   });
 
   await app.register(healthRoutes);

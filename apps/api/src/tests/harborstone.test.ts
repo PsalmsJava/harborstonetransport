@@ -727,7 +727,40 @@ describe('HarborStone Transport Core & OWASP Security Suite', () => {
     });
     expect(step2.statusCode).toBe(200);
 
-    // Clean up workflow user
+    // Driver photo upload persisted in PostgreSQL + served with nosniff
+    const boundary = '----HarborStoneBoundary';
+    const pngHeader = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+      0x49, 0x48, 0x44, 0x52
+    ]);
+    const multipartBody = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="driver.png"\r\nContent-Type: image/png\r\n\r\n`),
+      pngHeader,
+      Buffer.from(`\r\n--${boundary}--\r\n`)
+    ]);
+    const uploadRes = await app.inject({
+      method: 'POST',
+      url: '/api/admin/uploads/driver-photo',
+      headers: {
+        cookie: admCookie,
+        'x-csrf-token': admCsrf,
+        'content-type': `multipart/form-data; boundary=${boundary}`
+      },
+      payload: multipartBody
+    });
+    expect(uploadRes.statusCode).toBe(201);
+    const photoUrl = uploadRes.json().photoUrl as string;
+    expect(photoUrl).toMatch(/^\/api\/uploads\/drivers\/[0-9a-f-]+\.png$/);
+
+    const fetchImg = await app.inject({ method: 'GET', url: photoUrl });
+    expect(fetchImg.statusCode).toBe(200);
+    expect(fetchImg.headers['x-content-type-options']).toBe('nosniff');
+    expect(fetchImg.headers['content-type']).toBe('image/png');
+
+    // Clean up workflow user and uploaded test image
+    await prisma.uploadedAsset.deleteMany({
+      where: { filename: photoUrl.split('/').pop()! }
+    });
     await prisma.user.delete({ where: { id: userId } });
   });
 });

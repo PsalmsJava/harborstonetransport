@@ -290,3 +290,11 @@ model AuditLog {
   @@index([actorId, createdAt])
   @@index([resourceType, resourceId])
 }
+
+model UploadedAsset {
+  id        String   @id @default(uuid())
+  filename  String   @unique
+  mimeType  String
+  data      Bytes
+  createdAt DateTime @default(now())
+}

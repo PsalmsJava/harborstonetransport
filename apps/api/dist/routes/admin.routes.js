@@ -3,11 +3,8 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DRIVER_UPLOADS_DIR = void 0;
 exports.adminRoutes = adminRoutes;
 const node_crypto_1 = __importDefault(require("node:crypto"));
-const promises_1 = __importDefault(require("node:fs/promises"));
-const node_path_1 = __importDefault(require("node:path"));
 const shared_1 = require("@harborstone/shared");
 const prisma_1 = require("../db/prisma");
 const auth_1 = require("../middleware/auth");
@@ -15,7 +12,6 @@ const id_generator_1 = require("../utils/id-generator");
 const security_1 = require("../utils/security");
 const audit_service_1 = require("../services/audit.service");
 const sse_service_1 = require("../services/sse.service");
-exports.DRIVER_UPLOADS_DIR = node_path_1.default.resolve(__dirname, '../../uploads/drivers');
 async function adminRoutes(app) {
     app.addHook('preHandler', auth_1.requireAdmin);
     app.get('/api/admin/overview', async (_request, reply) => {
@@ -105,10 +101,15 @@ async function adminRoutes(app) {
                 error: 'Unsupported image format. Only verified JPEG, PNG, or WebP files are accepted.'
             });
         }
-        await promises_1.default.mkdir(exports.DRIVER_UPLOADS_DIR, { recursive: true });
+        const mimeType = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
         const safeFilename = `${node_crypto_1.default.randomUUID()}.${ext}`;
-        const destPath = node_path_1.default.join(exports.DRIVER_UPLOADS_DIR, safeFilename);
-        await promises_1.default.writeFile(destPath, buffer);
+        await prisma_1.prisma.uploadedAsset.create({
+            data: {
+                filename: safeFilename,
+                mimeType,
+                data: buffer
+            }
+        });
         const photoUrl = `/api/uploads/drivers/${safeFilename}`;
         await (0, audit_service_1.writeAuditLog)({
             actorId: request.authUser.id,

@@ -38,4 +38,4 @@ RUN mkdir -p /app/apps/api/uploads && chown -R harborstone:harborstone /app
 USER harborstone
 
 EXPOSE 4000
-CMD ["sh", "-c", "npx prisma db push --schema=apps/api/prisma/schema.prisma && node apps/api/dist/server.js"]
+CMD ["sh", "-c", "npx prisma db push --schema=apps/api/prisma/schema.prisma --skip-generate && node apps/api/dist/server.js"]
